@@ -387,16 +387,15 @@ class Driver:
 
     def tap_spinner(self, index: int, expected_item: str) -> None:
         """点开第 index 个 Spinner（0=打印机，1=份数），在弹窗里选 expected_item。"""
+        # 先回到页面顶部，保证「打印机」和「份数」两个下拉框都在可视范围内，避免把份数框当成打印机框
+        self.ui.scroll_top()
         spinners = []
         for attempt in range(14):
             nodes = self.ui.nodes()
             spinners = [n for n in all_nodes(nodes, cls="android.widget.Spinner", pkg=APP_PKG) if n.visible]
             if len(spinners) > index:
                 break
-            if attempt == 0:
-                self.ui.scroll_top()
-            else:
-                self.ui.swipe_up()
+            self.ui.swipe_up()
         if len(spinners) <= index:
             raise StepError(f"找不到第 {index + 1} 个下拉框（当前 {len(spinners)} 个）")
         self.ui.tap(spinners[index])
@@ -746,8 +745,9 @@ class Driver:
         self.tap_spinner(0, FAIL_PRINTER_ITEM)
         self.ctl_post("/hide-printer?name=" + urllib.parse.quote(FAIL_PRINTER))
         self.ui.snapshot("missing_printer_selected")
+        print_btn = self.scroll_to_button("开始打印")  # 先把按钮滚到可视范围，计时只算点击之后
         started = time.time()
-        self.tap_button("开始打印")
+        self.ui.tap(print_btn)
         self.ui.wait(lambda n: n.text and "本次共 1 个文件" in n.text and "失败" in n.text and n.pkg == APP_PKG,
                      "目标打印机消失后打印结束", 90)
         elapsed = time.time() - started
@@ -756,7 +756,7 @@ class Driver:
         texts = self.ui.collect_texts(6)
         row = next((t for t in texts.splitlines() if t.startswith("✘") and ("打印机" in t or "上传" in t or "打印失败" in t or "中断" in t)), "")
         self.check("目标打印机在电脑端已不存在：手机端给出「打印机不存在」中文提示", "打印机不存在" in texts and FAIL_PRINTER in texts, row[:120])
-        self.check("目标打印机消失后快速失败（不上传 60MB、20 秒内给出结果）", elapsed < 20, f"耗时 {elapsed:.1f}s")
+        self.check("目标打印机消失后快速失败（不上传 60MB、10 秒内给出结果）", elapsed < 10, f"耗时 {elapsed:.1f}s")
         st = self.state()
         self.check("未生成打印提交与任务记录（电脑端未收到该文件体）",
                    len(st["submissions"]) == len(before["submissions"]) and len(st["jobs"]) == len(before["jobs"]),

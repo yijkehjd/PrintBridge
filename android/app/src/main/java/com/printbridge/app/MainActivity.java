@@ -678,6 +678,8 @@ public class MainActivity extends Activity {
         tvConnStatus.setText(title);
         tvPairHint.setTextColor(Ui.WARN);
         tvPairHint.setText(hint);
+        tvPrinterHint.setTextColor(Ui.MUTED);
+        tvPrinterHint.setText("配对完成后自动读取电脑上的打印机列表");
         pairPanel.setVisibility(View.VISIBLE);
     }
 
