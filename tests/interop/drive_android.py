@@ -350,11 +350,20 @@ class Driver:
             return json.load(r)
 
     # -------------------------------------------------------------- 应用操作
+    def start_app(self) -> None:
+        """启动 App 并等首帧。模拟器软件渲染很慢时 `am start -W` 可能超时，
+        此时退回不带 -W 的启动，由后续的界面等待判定是否真的启动成功。"""
+        try:
+            self.adb.shell(f"am start -W -n {APP_ACTIVITY}", timeout=150)
+        except subprocess.TimeoutExpired:
+            info("am start -W 超时，改为不等待首帧直接启动并继续等待界面")
+            self.adb.shell(f"am start -n {APP_ACTIVITY}", timeout=30)
+
     def launch(self) -> None:
         self.adb.shell(f"am force-stop {APP_PKG}")
         time.sleep(0.4)
-        self.adb.shell(f"am start -W -n {APP_ACTIVITY}")
-        self.ui.wait(lambda n: has_text([n], "① 连接电脑"), "App 主界面", 20)
+        self.start_app()
+        self.ui.wait(lambda n: has_text([n], "① 连接电脑"), "App 主界面", 45)
 
     def edit_texts(self, nodes=None):
         nodes = nodes if nodes is not None else self.ui.nodes()
@@ -643,8 +652,8 @@ class Driver:
         before = self.state()
         self.adb.shell(f"am force-stop {APP_PKG}")
         time.sleep(0.6)
-        self.adb.shell(f"am start -W -n {APP_ACTIVITY}")
-        self.ui.wait(lambda n: n.text and "已配对，重启 App 免再配对" in n.text and n.pkg == APP_PKG, "重启后自动连接", 20)
+        self.start_app()
+        self.ui.wait(lambda n: n.text and "已配对，重启 App 免再配对" in n.text and n.pkg == APP_PKG, "重启后自动连接", 30)
         self.ui.snapshot("restart_auto_connected")
         texts = self.ui.collect_texts(4)
         self.check("杀掉 App 重开：用保存的 token 自动连接，无需再配对", "已配对，重启 App 免再配对" in texts and "6 位配对码" not in texts)
@@ -822,14 +831,23 @@ class Driver:
         self.adb.shell(f"am force-stop {APP_PKG}")
         self.adb.shell(f"pm clear {APP_PKG}")
         time.sleep(0.6)
-        self.adb.shell(f"am start -W -n {APP_ACTIVITY}")
-        self.ui.wait(lambda n: has_text([n], "① 连接电脑"), "App 主界面", 20)
+        for attempt in range(2):
+            self.start_app()
+            try:
+                self.ui.wait(lambda n: has_text([n], "① 连接电脑"), "App 主界面", 45)
+                break
+            except StepError:
+                if attempt == 1:
+                    raise
+                self.note("清除数据后首次冷启动 45 秒内未出现主界面，强制停止后重试一次")
+                self.adb.shell(f"am force-stop {APP_PKG}")
+                time.sleep(1.0)
         try:
             hint_node = self.ui.wait(
                 lambda n: n.pkg == APP_PKG and n.cls.endswith("TextView")
                 and ("未发现电脑" in n.text or ("发现 " in n.text and "台电脑" in n.text)),
                 "自动发现结束",
-                14,
+                20,
             )
         except StepError as exc:
             self.check("清除数据后重新自动发现电脑", False, str(exc))
@@ -845,7 +863,7 @@ class Driver:
         if row is None:
             raise StepError("发现了电脑但找不到可点击的设备行")
         self.ui.tap(row)
-        self.ui.wait(lambda n: n.pkg == APP_PKG and n.text and "请输入电脑端显示的 6 位配对码" in n.text, "点击设备后进入配对", 12)
+        self.ui.wait(lambda n: n.pkg == APP_PKG and n.text and "请输入电脑端显示的 6 位配对码" in n.text, "点击设备后进入配对", 20)
         nodes = self.ui.nodes()
         addr_ok = any(n.cls.endswith("EditText") and n.text == "10.0.2.2:8765" for n in nodes) or any(
             "已连接 10.0.2.2:8765" in n.text for n in nodes
