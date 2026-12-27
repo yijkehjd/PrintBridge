@@ -14,6 +14,9 @@ permissions:
 env:
   APP_VERSION: "1.0.0"
   APP_VERSION_CODE: "1"
+  # Windows runner 控制台默认 cp1252，强制 Python 以 UTF-8 输出中文，避免 UnicodeEncodeError
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
 
 jobs:
   # ===================================================================== 电脑端
@@ -123,15 +126,36 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: 配置 Android SDK 命令行工具
-        uses: android-actions/setup-android@v3
-
-      - name: 安装 Android 平台 34 与构建工具 34.0.0
+      - name: 准备 Android SDK（platform 34 + build-tools 34.0.0）
+        shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" >/dev/null
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/build-tools/34.0.0" | head -20
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "使用 SDK 目录：$SDK"
+          SDKMGR="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$SDKMGR" ]; then
+            echo "未找到 sdkmanager，下载官方 commandlinetools"
+            curl -fsSL --retry 3 -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            rm -rf "$SDK/cmdline-tools/latest" /tmp/cmdline-tools
+            mkdir -p "$SDK/cmdline-tools"
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+            mv /tmp/cmdline-tools/cmdline-tools "$SDK/cmdline-tools/latest"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager：$SDKMGR"
+          "$SDKMGR" --version
+          # 先接受许可，再安装编译所需的平台与构建工具
+          (yes || true) | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" --sdk_root="$SDK" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" > /tmp/sdk-install.log 2>&1 || {
+            echo "::error::sdkmanager 安装失败"; tail -40 /tmp/sdk-install.log; exit 1;
+          }
+          tail -3 /tmp/sdk-install.log || true
+          test -f "$SDK/platforms/android-34/android.jar" || { echo "::error::platforms;android-34 未安装成功"; exit 1; }
+          test -x "$SDK/build-tools/34.0.0/apksigner" || { echo "::error::build-tools;34.0.0 未安装成功"; exit 1; }
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "Android SDK 准备完成：$SDK"
+          ls "$SDK/build-tools/34.0.0" | head -20
 
       - name: 安装 Gradle 8.9（含依赖缓存）
         uses: gradle/actions/setup-gradle@v4

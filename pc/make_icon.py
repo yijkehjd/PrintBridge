@@ -15,6 +15,12 @@ from main import make_icon_image  # noqa: E402
 
 
 def main() -> int:
+    # Windows 控制台/CI 可能是 cp1252，中文输出前先切到 UTF-8，避免 UnicodeEncodeError
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     out = HERE / "assets"
     out.mkdir(exist_ok=True)
     img = make_icon_image(256)
