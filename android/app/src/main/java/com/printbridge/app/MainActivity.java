@@ -423,6 +423,11 @@ public class MainActivity extends Activity {
             btnCancel.setEnabled(false);
             tvProgress.setTextColor(Ui.WARN);
             tvProgress.setText("正在取消上传…");
+            // 直接断开正在上传的连接：即使线程正阻塞在写数据上也能立刻取消
+            ApiClient c = api;
+            if (c != null) {
+                c.abortUpload();
+            }
         });
         LinearLayout rowBtn = hrow();
         LinearLayout.LayoutParams printLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -629,7 +634,8 @@ public class MainActivity extends Activity {
                 ApiClient.PingInfo ping = client.ping();
                 String extra = ping.name.isEmpty() ? "" : "（" + ping.name + "）";
                 if (savedToken.isEmpty()) {
-                    post(() -> onNeedPair(client, "已连接 " + host + ":" + port + extra + "，请输入电脑端显示的 6 位配对码完成首次配对"));
+                    post(() -> onNeedPair(client, "已连接 " + host + ":" + port + extra,
+                            "请输入电脑端显示的 6 位配对码完成首次配对"));
                     return;
                 }
                 try {
@@ -642,14 +648,15 @@ public class MainActivity extends Activity {
                     }
                     // 401：自动用保存的配对码重新配对
                     if (savedCode.length() != 6) {
-                        post(() -> onNeedPair(client, "配对已失效，请输入电脑端显示的 6 位配对码"));
+                        post(() -> onNeedPair(client, "配对已失效", "请输入电脑端显示的 6 位配对码重新配对"));
                         return;
                     }
                     String newToken;
                     try {
                         newToken = client.pair(savedCode, deviceName);
                     } catch (ApiClient.ApiException pe) {
-                        post(() -> onNeedPair(client, "配对已失效，自动重配失败（" + pe.getMessage() + "），请输入电脑端最新的 6 位配对码"));
+                        post(() -> onNeedPair(client, "配对已失效",
+                                "自动重配失败（" + pe.getMessage() + "），请输入电脑端最新的 6 位配对码"));
                         return;
                     }
                     prefs.saveSession(host, port, newToken, savedCode);
@@ -664,11 +671,11 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void onNeedPair(ApiClient client, String hint) {
+    private void onNeedPair(ApiClient client, String title, String hint) {
         api = client;
         paired = false;
         tvConnStatus.setTextColor(Ui.WARN);
-        tvConnStatus.setText(hint);
+        tvConnStatus.setText(title);
         tvPairHint.setTextColor(Ui.WARN);
         tvPairHint.setText(hint);
         pairPanel.setVisibility(View.VISIBLE);
@@ -1033,6 +1040,10 @@ public class MainActivity extends Activity {
 
     private void renderFiles() {
         llFiles.removeAllViews();
+        if (!printing && tvProgress != null && tvProgress.getText().toString().startsWith("本次共")) {
+            // 文件列表变了，上一次的「本次共 N 个文件…」汇总已不再对应当前列表，清掉避免误导
+            tvProgress.setText("");
+        }
         if (files.isEmpty()) {
             tvFileHint.setText(FILE_HINT_EMPTY);
             return;
@@ -1181,6 +1192,40 @@ public class MainActivity extends Activity {
                 if (f.size > ApiClient.MAX_UPLOAD_BYTES) {
                     failCount++;
                     final String msg = "✘ 文件过大：" + formatSize(f.size) + "，超过 100MB 限制";
+                    post(() -> updateFileStatus(f, STATE_FAILED, msg, Ui.BAD));
+                    continue;
+                }
+
+                // 上传前先向电脑端确认目标打印机仍然存在（?fresh=1 跳过电脑端几秒钟的列表缓存），
+                // 顺带校验配对令牌是否仍有效（失效会自动重配）。避免白白上传几十 MB 后电脑端才返回 404。
+                final ApiClient.PrintersResult snapshot;
+                try {
+                    snapshot = callAuthed(client, token -> client.getPrinters(token, true));
+                } catch (ApiClient.ApiException e) {
+                    failCount++;
+                    final String emsg = e.getMessage();
+                    if (e.isAuth()) {
+                        authExpired = true;
+                    }
+                    post(() -> updateFileStatus(f, STATE_FAILED, "✘ " + emsg, Ui.BAD));
+                    continue;
+                } catch (IOException e) {
+                    failCount++;
+                    final String emsg = describeIo(e, client.host(), client.port(), false);
+                    post(() -> updateFileStatus(f, STATE_FAILED, "✘ " + emsg, Ui.BAD));
+                    continue;
+                }
+                boolean printerExists = false;
+                for (ApiClient.Printer p : snapshot.printers) {
+                    if (printerName.equals(p.name)) {
+                        printerExists = true;
+                        break;
+                    }
+                }
+                if (!printerExists) {
+                    failCount++;
+                    final String msg = "✘ 打印机不存在：" + printerName
+                            + "（电脑端当前打印机列表里没有这台打印机），请点击「刷新」后重新选择";
                     post(() -> updateFileStatus(f, STATE_FAILED, msg, Ui.BAD));
                     continue;
                 }

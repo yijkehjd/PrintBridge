@@ -300,6 +300,12 @@ def run_selftest(args: argparse.Namespace) -> int:
             all(isinstance(p.get("name"), str) and isinstance(p.get("default"), bool) and bool(p.get("status")) for p in printers),
             str(printers),
         )
+        status, data_fresh, raw_fresh, _ = http_call(port, "GET", "/api/printers?fresh=1", headers={"X-Token": token})
+        c.check(
+            "GET /api/printers?fresh=1 跳过缓存重新枚举并返回 200",
+            status == 200 and data_fresh.get("ok") is True and isinstance(data_fresh.get("printers"), list),
+            f"status={status} body={raw_fresh[:200]!r}",
+        )
 
         if args.printer:
             c.check(

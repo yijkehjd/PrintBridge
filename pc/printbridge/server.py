@@ -380,8 +380,11 @@ class PrintRequestHandler(http.server.BaseHTTPRequestHandler):
         )
 
     def _handle_printers(self) -> None:
+        # ?fresh=1：跳过几秒钟的打印机列表缓存重新枚举（手机端上传前校验目标打印机时使用）
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        fresh = str(query.get("fresh", ["0"])[0]).lower() in ("1", "true", "yes")
         try:
-            default, printers = self.service.get_printers(force=False)
+            default, printers = self.service.get_printers(force=fresh)
         except Exception as exc:
             raise ApiError(500, f"读取系统打印机列表失败：{exc}")
         self._send_json(

@@ -63,7 +63,7 @@
 | --- | --- | --- |
 | `GET /api/ping` | 无 | `ok`、`service`、`version`、`name`、`pair_required`、`http_port` |
 | `POST /api/pair` | JSON `{"code":"6位配对码","device":"手机型号"}` | `ok`、`token`（32 字节随机 hex）；配对码错 `403` |
-| `GET /api/printers` | 请求头 `X-Token` | `ok`、`default_printer`、`printers:[{name, default, status}]` |
+| `GET /api/printers` | 请求头 `X-Token`；可加 `?fresh=1` 跳过几秒缓存重新枚举（手机端上传前校验目标打印机用） | `ok`、`default_printer`、`printers:[{name, default, status}]` |
 | `POST /api/print` | `X-Token`；`X-File-Name`（URL 编码）、`X-Printer`（URL 编码，可空=默认打印机）、`X-Copies`（1~9）；请求体=文件原始字节 | `ok`、`taskId`、`filename`、`printer`、`copies`、`message` |
 | `GET /api/jobs` | 请求头 `X-Token` | `ok`、`jobs`（最近 20 条，最新在前）、`count` |
 | `GET /` | 无 | 内置中文网页测试页（不依赖外网资源） |
@@ -172,7 +172,7 @@ git tag v1.1.0 && git push origin v1.1.0   # 推送 v* 标签后自动构建 + �
 ## 验收自查（拿到成品后逐条验证）
 
 1. **能直接下载**：打开 Releases，`PrintBridge-PC.zip` 与 `PrintBridge.apk` 均可直接下载，无需本地编译。
-2. **Actions 全绿**：最近一次运行三个 job（或 main 分支上的 `pc` + `android`）全部成功；日志中可看到 `[RESULT] 自测全部通过：46 项检查`、`Verifies`（apksigner 校验通过）以及 exe 冒烟通过。
+2. **Actions 全绿**：最近一次运行三个 job（或 main 分支上的 `pc` + `android`）全部成功；日志中可看到 `[RESULT] 自测全部通过：47 项检查`、`Verifies`（apksigner 校验通过）以及 exe 冒烟通过。
 3. **电脑端**：解压 zip 到一台已装打印机驱动的 Windows 10/11（64 位），双击 `PrintBridge.exe`，界面显示 IP、HTTP 端口、6 位配对码、系统默认打印机与打印机列表、最近任务（空）；手机浏览器打开 `http://电脑IP:8765` 能看到测试页。
 4. **手机端主流程**：安装 APK → 与电脑同一 WiFi → 自动发现出现电脑（或手填 IP:端口）→ 输入配对码 → 选 PDF/图片 → 选打印机、份数 → 开始打印 → 电脑端出现任务、打印机出纸；杀掉 App 重开，无需再配对。
 5. **异常路径**：中文/空格/括号文件名正常；断网/关电脑端/错配对码/超过 100MB 的大文件/不支持的类型，均有对应中文提示且 App 不闪退。

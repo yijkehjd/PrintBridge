@@ -746,16 +746,19 @@ class Driver:
         self.tap_spinner(0, FAIL_PRINTER_ITEM)
         self.ctl_post("/hide-printer?name=" + urllib.parse.quote(FAIL_PRINTER))
         self.ui.snapshot("missing_printer_selected")
+        started = time.time()
         self.tap_button("开始打印")
         self.ui.wait(lambda n: n.text and "本次共 1 个文件" in n.text and "失败" in n.text and n.pkg == APP_PKG,
-                     "404 场景打印结束", 150)
+                     "目标打印机消失后打印结束", 90)
+        elapsed = time.time() - started
         self.ui.snapshot("missing_printer_result")
         self.ui.scroll_top()
         texts = self.ui.collect_texts(6)
         row = next((t for t in texts.splitlines() if t.startswith("✘") and ("打印机" in t or "上传" in t or "打印失败" in t or "中断" in t)), "")
-        self.check("目标打印机在电脑端已不存在（404）：手机端给出「打印机不存在」中文提示", "打印机不存在" in texts and FAIL_PRINTER in texts, row[:120])
+        self.check("目标打印机在电脑端已不存在：手机端给出「打印机不存在」中文提示", "打印机不存在" in texts and FAIL_PRINTER in texts, row[:120])
+        self.check("目标打印机消失后快速失败（不上传 60MB、20 秒内给出结果）", elapsed < 20, f"耗时 {elapsed:.1f}s")
         st = self.state()
-        self.check("404 场景：电脑端在读取文件体前拒绝，未生成打印提交与任务记录",
+        self.check("未生成打印提交与任务记录（电脑端未收到该文件体）",
                    len(st["submissions"]) == len(before["submissions"]) and len(st["jobs"]) == len(before["jobs"]),
                    f"submissions {len(before['submissions'])}->{len(st['submissions'])}, jobs {len(before['jobs'])}->{len(st['jobs'])}")
         self.ctl_post("/show-all")
