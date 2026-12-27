@@ -1,0 +1,5 @@
+# PrintBridge 电脑端运行依赖（GUI / 托盘 / 二维码 / 打包）
+pystray==0.19.5
+Pillow==10.4.0
+qrcode==7.4.2
+pyinstaller==6.11.1

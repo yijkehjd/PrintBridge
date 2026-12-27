@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 应用图标：蓝色圆角底板 + 白色打印机（矢量图，无需位图资源） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 蓝色圆角底板 -->
+    <path
+        android:fillColor="#1F6FEB"
+        android:pathData="M20,4 H88 A16,16 0 0 1 104,20 V88 A16,16 0 0 1 88,104 H20 A16,16 0 0 1 4,88 V20 A16,16 0 0 1 20,4 Z" />
+
+    <!-- 上方进纸 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,12 H74 A3,3 0 0 1 77,15 V38 H31 V15 A3,3 0 0 1 34,12 Z" />
+
+    <!-- 机身 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M18,40 H90 A6,6 0 0 1 96,46 V66 A6,6 0 0 1 90,72 H18 A6,6 0 0 1 12,66 V46 A6,6 0 0 1 18,40 Z" />
+
+    <!-- 状态指示灯 -->
+    <path
+        android:fillColor="#15803D"
+        android:pathData="M79,46 H88 V55 H79 Z" />
+
+    <!-- 出纸与文字线 -->
+    <path
+        android:fillColor="#DBEAFE"
+        android:pathData="M28,62 H80 V96 H28 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,66 H76 V92 H32 Z" />
+    <path
+        android:fillColor="#1F6FEB"
+        android:pathData="M40,72 H68 V76 H40 Z M40,80 H68 V84 H40 Z" />
+</vector>

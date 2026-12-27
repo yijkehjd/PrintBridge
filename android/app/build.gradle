@@ -1,0 +1,61 @@
+// 打印助手（com.printbridge.app）
+// 签名信息全部由 CI 通过 Gradle 属性注入（-PBP_STORE_FILE=... 等），仓库内不保存任何密钥。
+plugins {
+    id 'com.android.application'
+}
+
+def pbVersionName = project.hasProperty("PB_VERSION_NAME") ? project.property("PB_VERSION_NAME") : "1.0.0"
+def pbVersionCode = project.hasProperty("PB_VERSION_CODE") ? project.property("PB_VERSION_CODE").toInteger() : 1
+
+android {
+    namespace 'com.printbridge.app'
+    compileSdk 34
+    buildToolsVersion "34.0.0"
+
+    defaultConfig {
+        applicationId "com.printbridge.app"
+        minSdk 24
+        targetSdk 34
+        versionCode pbVersionCode
+        versionName pbVersionName
+    }
+
+    signingConfigs {
+        release {
+            if (project.hasProperty("PB_STORE_FILE")) {
+                storeFile file(project.property("PB_STORE_FILE"))
+                storePassword project.property("PB_STORE_PASSWORD")
+                keyAlias project.property("PB_KEY_ALIAS")
+                keyPassword project.property("PB_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (project.hasProperty("PB_STORE_FILE")) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    // 仅使用 ZXing 的纯 Java 本地解码核心（离线，不联网、不上传任何数据）
+    implementation 'com.google.zxing:core:3.5.3'
+}

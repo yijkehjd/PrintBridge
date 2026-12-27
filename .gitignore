@@ -1,0 +1,45 @@
+# 运行与构建产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller
+pc/build/
+pc/dist/
+build/
+dist/
+
+# 运行时数据（配对码、token、任务记录、spool、日志、二维码缓存）——绝不入库
+data/
+pc/data/
+pc/assets/
+tmp*/
+*.tmp
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+android/captures/
+*.iml
+*.hprof
+.gradle/
+
+# 签名与密钥——绝不入库（CI 在运行器临时目录中生成/注入）
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+*.env
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
