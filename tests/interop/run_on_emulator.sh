@@ -54,6 +54,13 @@ fi
 cat "$OUT/server/adb_install.log"
 adb shell pm clear com.printbridge.app >/dev/null 2>&1 || true
 
+# 软件渲染的模拟器上系统桌面容易 ANR，隐藏系统错误弹窗，避免遮挡被测 App 与界面树
+adb shell settings put global hide_error_dialogs 1 >/dev/null 2>&1 || true
+adb shell settings put secure anr_show_background 0 >/dev/null 2>&1 || true
+adb shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
+adb shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
+adb shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
+
 # 3) 驱动 App
 python3 tests/interop/drive_android.py --out "$OUT" --server "http://127.0.0.1:$CTL_PORT" --pair-code "$PAIR_CODE"
 RC=$?

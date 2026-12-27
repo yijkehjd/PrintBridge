@@ -156,8 +156,9 @@ class Ui:
         fn = f"{self._snap_no:02d}_{name}"
         try:
             self.adb.run("shell", "uiautomator dump /sdcard/pb_ui.xml", timeout=60)
-            self.adb.run("shell", f"cp /sdcard/pb_ui.xml /sdcard/{fn}.xml", timeout=30)
             rc, raw, _ = self.adb.run("exec-out", "cat", "/sdcard/pb_ui.xml", timeout=60)
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8", "replace")
             if rc == 0 and raw.strip():
                 (self.dumps / f"{fn}.xml").write_bytes(raw)
         except Exception as exc:  # 截图/转储失败不影响断言
@@ -319,6 +320,7 @@ class Driver:
         self.out_dir = out_dir
         self.checks = []
         self.notes = []
+        self.discovery_found = False
 
     # -------------------------------------------------------------- 结果记录
     def check(self, name: str, cond: bool, detail: str = "") -> bool:
@@ -535,6 +537,7 @@ class Driver:
             self.stage_auto_repair()
             self.stage_unsupported_and_oversize()
             self.stage_multiselect()
+            self.stage_discovery_tap()
         except StepError as exc:
             fatal = True
             self.check("测试流程未中断地跑完", False, f"中断原因：{exc}")
@@ -572,10 +575,13 @@ class Driver:
         else:
             self.check("打开 App 后自动发现流程结束并给出提示", True, hint[:80])
         found = "发现 " in hint and "台电脑" in hint and "未发现" not in hint
+        self.discovery_found = found
         self.note(f"模拟器内 UDP 自动发现结果：{'发现电脑' if found else '未发现电脑'}")
-        if not found:
-            self.note("说明：Android 模拟器处于 QEMU 用户态 NAT（10.0.2.x）内，宿主机/局域网广播默认不互通，"
-                      "因此自动发现为空属于模拟器网络限制；真机与电脑同 WiFi 时才依赖该广播。后续改用「手动填 IP」继续验证。")
+        if found:
+            self.check("打开 App 自动发现：UDP 45679 广播得到电脑端应答并列出电脑", True, hint[:60])
+        else:
+            self.note("模拟器处于 QEMU 用户态 NAT（10.0.2.x）；若这里没发现电脑，可能是模拟器网络不转发广播，"
+                      "后续改用「手动填 IP」继续验证，并在末尾单独复测自动发现点击连接。")
 
     # ---- 2. 手动连接 + 错码 + 正确码
     def stage_connect_and_pair(self) -> None:
@@ -772,6 +778,43 @@ class Driver:
         texts = self.ui.collect_texts(2)
         self.check("SAF 可多选：一次选中 2 个文件并逐个列出", "已选择 2 个文件" in texts and FILE_MAIN in texts and FILE_SECOND in texts)
 
+    # ---- 9. 清除数据后重新走「自动发现 → 点选电脑」路径
+    def stage_discovery_tap(self) -> None:
+        self.adb.shell(f"am force-stop {APP_PKG}")
+        self.adb.shell(f"pm clear {APP_PKG}")
+        time.sleep(0.6)
+        self.adb.shell(f"am start -W -n {APP_ACTIVITY}")
+        self.ui.wait(lambda n: has_text([n], "① 连接电脑"), "App 主界面", 20)
+        try:
+            hint_node = self.ui.wait(
+                lambda n: n.pkg == APP_PKG and n.cls.endswith("TextView")
+                and ("未发现电脑" in n.text or ("发现 " in n.text and "台电脑" in n.text)),
+                "自动发现结束",
+                14,
+            )
+        except StepError as exc:
+            self.check("清除数据后重新自动发现电脑", False, str(exc))
+            return
+        self.ui.snapshot("rediscover")
+        hint = hint_node.text
+        if "未发现电脑" in hint:
+            self.check("清除数据后重新自动发现电脑", False, hint[:60])
+            return
+        self.check("清除数据后重新自动发现电脑", True, hint[:50])
+        nodes = self.ui.nodes()
+        row = first(nodes, text="连接 ›", contains=False, pkg=APP_PKG) or first(nodes, text="10.0.2.2:8765", contains=True, pkg=APP_PKG)
+        if row is None:
+            raise StepError("发现了电脑但找不到可点击的设备行")
+        self.ui.tap(row)
+        self.ui.wait(lambda n: n.pkg == APP_PKG and n.text and "请输入电脑端显示的 6 位配对码" in n.text, "点击设备后进入配对", 12)
+        nodes = self.ui.nodes()
+        addr_ok = any(n.cls.endswith("EditText") and n.text == "10.0.2.2:8765" for n in nodes) or any(
+            "已连接 10.0.2.2:8765" in n.text for n in nodes
+        )
+        self.check("点击自动发现的电脑：自动填入地址并进入配对（无需手输 IP）", addr_ok,
+                   next((n.text for n in nodes if "已连接 10.0.2.2:8765" in n.text), "")[:70])
+        self.ui.snapshot("discovery_tap_pair")
+
     # -------------------------------------------------------------- 输出报告
     def write_report(self) -> None:
         passed = sum(1 for c in self.checks if c["ok"])
@@ -856,6 +899,9 @@ def main() -> int:
             break
         time.sleep(2)
     adb.shell("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0")
+    # 软件渲染的模拟器上系统桌面容易 ANR，弹窗会盖住被测 App 并让 uiautomator 只看到弹窗；隐藏系统错误弹窗
+    adb.shell("settings put global hide_error_dialogs 1; settings put secure anr_show_background 0")
+    adb.shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true")
     adb.shell("input keyevent 82")
     adb.shell("wm dismiss-keyguard || true")
     log("[INFO] " + adb.shell("getprop ro.build.version.release").strip() + " / " + adb.shell("getprop ro.product.model").strip())
