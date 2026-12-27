@@ -42,6 +42,7 @@ FAIL_PRINTER_ITEM = "模拟喷墨打印机 · 离线"
 FILE_MAIN = "季度 报告 (终稿).txt"
 FILE_SECOND = "第二 文件 (2).txt"
 FILE_BIG = "超大 文件 (105MB).txt"
+FILE_MID = "较大 文件 (60MB).txt"
 FILE_EXE = "工具 程序 (x).exe"
 MAIN_CONTENT = "PrintBridge 互通测试：季度 报告 (终稿)\n中文 空格 (括号) 文件名与内容都应原样到达电脑端。\n"
 SECOND_CONTENT = "PrintBridge 互通测试：第二个文件（多选上传用）。\n"
@@ -343,6 +344,11 @@ class Driver:
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.load(r)
 
+    def ctl_post(self, path: str):
+        req = urllib.request.Request(self.server + path, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.load(r)
+
     # -------------------------------------------------------------- 应用操作
     def launch(self) -> None:
         self.adb.shell(f"am force-stop {APP_PKG}")
@@ -535,6 +541,7 @@ class Driver:
             self.stage_print_success()
             self.stage_non_default_failure()
             self.stage_auto_repair()
+            self.stage_missing_printer_large_upload()
             self.stage_unsupported_and_oversize()
             self.stage_multiselect()
             self.stage_discovery_tap()
@@ -718,7 +725,8 @@ class Driver:
         )
         time.sleep(0.4)
         self.ui.snapshot("auto_repaired")
-        texts = self.ui.collect_texts(4)
+        self.ui.scroll_top()
+        texts = self.ui.collect_texts(6)
         self.check("电脑端 token 失效（401）后，手机端自动用保存的配对码重配并恢复", "已刷新打印机列表（共 2 台）" in texts
                    and "已配对，重启 App 免再配对" in texts)
         st = self.state()
@@ -730,6 +738,30 @@ class Driver:
         nodes = self.ui.nodes()
         self.check("重新配对后可继续切换打印机", any(DEFAULT_PRINTER in n.text for n in nodes))
 
+    # ---- 6b. 大文件上传过程中目标打印机在电脑端消失（404 提前拒绝）
+    def stage_missing_printer_large_upload(self) -> None:
+        before = self.state()
+        self.clear_files()
+        self.pick_files([FILE_MID])
+        self.tap_spinner(0, FAIL_PRINTER_ITEM)
+        self.ctl_post("/hide-printer?name=" + urllib.parse.quote(FAIL_PRINTER))
+        self.ui.snapshot("missing_printer_selected")
+        self.tap_button("开始打印")
+        self.ui.wait(lambda n: n.text and "本次共 1 个文件" in n.text and "失败" in n.text and n.pkg == APP_PKG,
+                     "404 场景打印结束", 150)
+        self.ui.snapshot("missing_printer_result")
+        self.ui.scroll_top()
+        texts = self.ui.collect_texts(6)
+        row = next((t for t in texts.splitlines() if t.startswith("✘") and ("打印机" in t or "上传" in t or "打印失败" in t or "中断" in t)), "")
+        self.check("目标打印机在电脑端已不存在（404）：手机端给出「打印机不存在」中文提示", "打印机不存在" in texts and FAIL_PRINTER in texts, row[:120])
+        st = self.state()
+        self.check("404 场景：电脑端在读取文件体前拒绝，未生成打印提交与任务记录",
+                   len(st["submissions"]) == len(before["submissions"]) and len(st["jobs"]) == len(before["jobs"]),
+                   f"submissions {len(before['submissions'])}->{len(st['submissions'])}, jobs {len(before['jobs'])}->{len(st['jobs'])}")
+        self.ctl_post("/show-all")
+        self.tap_spinner(0, DEFAULT_PRINTER_ITEM)
+        self.clear_files()
+
     # ---- 7. 不支持类型（本地预检）与超大文件
     def stage_unsupported_and_oversize(self) -> None:
         # 不支持的类型：选择器里可能看不到 .exe（被 MIME 过滤），看到就测
@@ -740,6 +772,10 @@ class Driver:
             selected = True
         except StepError as exc:
             selected = False
+            try:
+                self.ui.snapshot("exe_picker_state")
+            except Exception:
+                pass
             self.close_picker_if_open()
             self.note(f"系统文件选择器未提供 .exe 文件（可能被支持的 MIME 类型过滤），跳过不支持类型的界面用例：{str(exc)[:80]}")
         if selected:
@@ -859,6 +895,11 @@ def prepare_files(files_dir: Path, out_dir: Path) -> None:
     big = files_dir / FILE_BIG
     with open(big, "wb") as fp:
         fp.truncate(105 * 1024 * 1024)
+    mid = files_dir / FILE_MID
+    with open(mid, "wb") as fp:
+        chunk = b"B" * (1024 * 1024)
+        for _ in range(60):
+            fp.write(chunk)
     exe = files_dir / FILE_EXE
     with open(exe, "wb") as fp:
         fp.write(b"MZ" + b"\x00" * 1022)
@@ -908,7 +949,7 @@ def main() -> int:
 
     files_dir = out_dir / "files"
     prepare_files(files_dir, out_dir)
-    push_files(adb, files_dir, [FILE_MAIN, FILE_SECOND, FILE_BIG, FILE_EXE])
+    push_files(adb, files_dir, [FILE_MAIN, FILE_SECOND, FILE_MID, FILE_BIG, FILE_EXE])
 
     ui = Ui(adb, out_dir)
     driver = Driver(ui, args.server, args.pair_code, out_dir)

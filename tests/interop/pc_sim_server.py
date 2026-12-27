@@ -59,10 +59,15 @@ class SimPrintBackend:
             (FAIL_PRINTER, False, "离线"),
         ]
         self.fail_printer = FAIL_PRINTER
+        self.hidden: set = set()
 
     def list_printers(self, timeout: float = 20.0) -> Tuple[str, List[PrinterInfo]]:
         with self.lock:
-            items = [PrinterInfo(name=n, is_default=d, status=s, driver="Sim Driver") for (n, d, s) in self._printers]
+            items = [
+                PrinterInfo(name=n, is_default=d, status=s, driver="Sim Driver")
+                for (n, d, s) in self._printers
+                if n not in self.hidden
+            ]
             default = next((p.name for p in items if p.is_default), "")
             return default, items
 
@@ -121,6 +126,7 @@ class State:
                 "submissions": list(self.backend.submissions),
                 "default_printer": default,
                 "printers": [p.as_dict() for p in printers],
+                "hidden": sorted(self.backend.hidden),
                 "jobs": self.store.recent_jobs(20),
             }
 
@@ -151,12 +157,29 @@ class ControlHandler(BaseHTTPRequestHandler):
         self._json(404, {"ok": False, "error": "unknown"})
 
     def do_POST(self) -> None:  # noqa: N802
-        path = urllib.parse.urlsplit(self.path).path
+        parts = urllib.parse.urlsplit(self.path)
+        path = parts.path
+        query = urllib.parse.parse_qs(parts.query)
         if path == "/revoke-tokens":
             self.state.store.revoke_tokens()
             with self.state.lock:
                 self.state.revocations += 1
             self._json(200, {"ok": True, "revoked": True})
+            return
+        if path == "/hide-printer":
+            name = (query.get("name") or [""])[0]
+            if not name:
+                self._json(400, {"ok": False, "error": "missing name"})
+                return
+            with self.state.backend.lock:
+                self.state.backend.hidden.add(name)
+                hidden = sorted(self.state.backend.hidden)
+            self._json(200, {"ok": True, "hidden": hidden})
+            return
+        if path == "/show-all":
+            with self.state.backend.lock:
+                self.state.backend.hidden.clear()
+            self._json(200, {"ok": True, "hidden": []})
             return
         self._json(404, {"ok": False, "error": "unknown"})
 
