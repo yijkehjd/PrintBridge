@@ -43,3 +43,7 @@ signing.properties
 Thumbs.db
 .idea/
 .vscode/
+
+# 互通验证（Interop E2E）产物与临时数据
+interop-out/
+interop-data/

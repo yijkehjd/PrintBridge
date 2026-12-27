@@ -1,0 +1,101 @@
+name: Interop E2E
+
+# 云端互通验证：真实 Android APK（Android 14 模拟器）↔ 真实 PrintBridge 服务端代码（模拟打印后端）
+# 手动触发，或修改互通测试/手机端/电脑端代码后自动触发。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "tests/interop/**"
+      - "android/**"
+      - "pc/**"
+      - ".github/workflows/interop-e2e.yml"
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
+jobs:
+  interop:
+    name: 手机端 APK ↔ 电脑端 云端互通验证
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 准备 Android SDK（platform 34 + build-tools 34.0.0）
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "使用 SDK 目录：$SDK"
+          SDKMGR="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$SDKMGR" ]; then
+            echo "未找到 sdkmanager，下载官方 commandlinetools"
+            curl -fsSL --retry 3 -o /tmp/cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            rm -rf "$SDK/cmdline-tools/latest" /tmp/cmdline-tools
+            mkdir -p "$SDK/cmdline-tools"
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-tools
+            mv /tmp/cmdline-tools/cmdline-tools "$SDK/cmdline-tools/latest"
+            SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          (yes || true) | "$SDKMGR" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKMGR" --sdk_root="$SDK" --install "platforms;android-34" "build-tools;34.0.0" "platform-tools" > /tmp/sdk-install.log 2>&1 || {
+            echo "::error::sdkmanager 安装失败"; tail -40 /tmp/sdk-install.log; exit 1;
+          }
+          test -f "$SDK/platforms/android-34/android.jar" || { echo "::error::platforms;android-34 未安装成功"; exit 1; }
+          test -x "$SDK/build-tools/34.0.0/apksigner" || { echo "::error::build-tools;34.0.0 未安装成功"; exit 1; }
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - name: 配置 Gradle 8.9（含依赖缓存）
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: 构建「打印助手」APK（debug 签名，与 Release 同源代码）
+        working-directory: android
+        run: gradle --no-daemon --console=plain assembleDebug -PPB_VERSION_NAME=1.0.0 -PPB_VERSION_CODE=1
+
+      - name: 开启 KVM 硬件加速
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: 启动 Android 14 模拟器并执行互通验证
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect -camera-back none -netdelay none -netspeed full
+          script: bash tests/interop/run_on_emulator.sh
+
+      - name: 上传互通验证报告（报告 / 截图 / 界面树 / 电脑端日志）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-report
+          path: interop-out/
+          if-no-files-found: warn
+          retention-days: 14
